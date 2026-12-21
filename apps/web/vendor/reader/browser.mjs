@@ -39,7 +39,7 @@ try {
       const bytes = s => new TextEncoder().encode(s);
       const entries = new Map([
         ['index.html', bytes('<html><head></head><body><h1>Course</h1><iframe width="480" height="270" src="' + src + '"></iframe></body></html>')],
-        ['document.pdf', bytes('%PDF-1.4\n%%EOF')]
+        ['document.pdf', bytes("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 26 >>\nstream\n0 0 1 rg 0 0 300 300 re f\nendstream\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000219 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n294\n%%EOF\n")]
       ]);
       renderPackage(frame, {entries, indexEntry:'index.html'}, {child, root:''});
     }, url);
@@ -48,20 +48,42 @@ try {
     assert.equal(await page.locator('#course').evaluate(f => f.contentDocument), null);
     if (provider === 'pdf') {
       await course.locator('.exe-preview-pdf-link a').waitFor();
-      console.log(engine, 'PDF link fallback only');
+      await page.evaluate(() => {
+        const open = window.open.bind(window);
+        window.open = (url, ...args) => {
+          window.pdfResult = fetch(url).then(async r => [r.headers.get('content-type'), (await r.text()).length]);
+          return open(url, ...args);
+        };
+      });
+      await course.locator('.exe-preview-pdf-link a').click();
+      await page.waitForFunction(() => !!window.pdfResult);
+      assert.deepEqual(await page.evaluate(() => window.pdfResult), ['application/pdf', 457]);
+      console.log(engine, 'PDF link opens valid PDF bytes, no inline renderer');
     } else {
       await course.getByRole('button').first().click();
       const player = page.locator('iframe[src*="' + (provider === 'youtube' ? 'youtube-nocookie.com/embed/' : 'player.vimeo.com/video/') + '"]');
       await player.first().waitFor({state:'attached'});
       console.log(engine, provider, 'host iframe mounted');
-      const playing = await player.first().contentFrame().locator('video').first().evaluate(async video => {
-        video.muted = true;
-        await Promise.race([video.play(), new Promise((_, reject) => setTimeout(reject, 5000))]);
-        const start = video.currentTime;
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        return video.currentTime > start;
-      }, undefined, {timeout:15000}).catch(() => false);
-      console.log(engine, provider, 'real playback:', playing);
+      const remote = player.first().contentFrame();
+      const video = remote.locator('video').first();
+      await remote.locator('button.ytp-large-play-button,button[aria-label^="Play"],button[title="Play"]').first()
+        .click({timeout:5000}).catch(() => {});
+      const samples = [];
+      for (let n = 0; n < 8; n++) {
+        const time = await video.evaluate(v => v.currentTime, undefined, {timeout:1500}).catch(() => null);
+        if (time !== null) samples.push(time);
+        if (samples.at(-1) > samples[0] + 0.25) break;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      const playing = samples.at(-1) > samples[0] + 0.25;
+      console.log(engine, provider, 'real playback:', playing, samples);
+      if (!playing) {
+        const detail = await remote.locator('body').evaluate(body => {
+          const v = body.querySelector('video');
+          return [body.innerText.slice(0, 200), v?.error?.message, v?.readyState];
+        }, undefined, {timeout:2000}).catch(() => 'No provider document');
+        console.warn('::warning::' + provider + ' playback unverified ' + JSON.stringify(detail));
+      }
     }
     await page.close();
   }
