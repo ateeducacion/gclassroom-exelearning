@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
+const watchdog = setTimeout(() => { console.error('Browser timeout'); process.exit(1); }, 100000);
 const engine = process.argv[2];
 const browser = await createRequire(import.meta.url)('playwright')[engine].launch(
   process.env.CHROME ? { executablePath: process.env.CHROME } : {}
@@ -23,6 +24,7 @@ try {
     vimeo: 'https://player.vimeo.com/video/76979871',
     pdf: 'document.pdf'
   })) {
+    console.log(engine, provider, 'starting');
     const page = await browser.newPage();
     page.setDefaultTimeout(12000);
     page.on('pageerror', e => console.log(e.message));
@@ -53,7 +55,8 @@ try {
       await player.first().waitFor({state:'attached'});
       console.log(engine, provider, 'host iframe mounted');
       const playing = await player.first().contentFrame().locator('video').first().evaluate(async video => {
-        await video.play();
+        video.muted = true;
+        await Promise.race([video.play(), new Promise((_, reject) => setTimeout(reject, 5000))]);
         const start = video.currentTime;
         await new Promise(resolve => setTimeout(resolve, 2000));
         return video.currentTime > start;
@@ -63,6 +66,8 @@ try {
     await page.close();
   }
 } finally {
+  server.closeAllConnections();
   server.close();
   await browser.close();
+  clearTimeout(watchdog);
 }
