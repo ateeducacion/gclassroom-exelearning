@@ -1,0 +1,1 @@
+Unmodified eXeLearning package reader and external media bundles from https://github.com/ateeducacion/gdrive-exelearning/tree/45e2b45b0792d1d9f2393706b1d589880a918cb3/vendor (AGPL-3.0). Refresh together and verify against that revision.
