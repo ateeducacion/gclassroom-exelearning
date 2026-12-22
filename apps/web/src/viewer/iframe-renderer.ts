@@ -29,14 +29,26 @@ declare const __SCORM_CHILD__: [string, string];
 const active = new WeakMap<HTMLElement, () => void>();
 
 // Run the same synchronous adapters locally. Only successful mutations cross the frame.
+// Each page of the course is a new document. The media child, which runs before this, gives it
+// a session storage that lasts from one page to the next: the state goes on from there.
 function childApi(name: string, factory: string, methods: string[], initial: Record<string, string>) {
   return `(() => {
-    const api = (${factory})({ initial: ${JSON.stringify(initial)} });
+    const key = 'exe-scorm:${name}';
+    let initial = ${JSON.stringify(initial)};
+    try {
+      const data = JSON.parse(window.sessionStorage.getItem(key));
+      if (data && typeof data === 'object' && !Array.isArray(data) &&
+          Object.values(data).every(value => typeof value === 'string')) initial = data;
+    } catch { /* A damaged page snapshot must not prevent startup. */ }
+    const api = (${factory})({ initial });
     for (const method of ${JSON.stringify(methods)}) {
       const call = api[method].bind(api);
       api[method] = (...args) => {
         const result = call(...args);
-        if (result === 'true') parent.postMessage({ type: 'exe-scorm', method, args }, '*');
+        if (result === 'true') {
+          window.sessionStorage.setItem(key, JSON.stringify(api.state.data));
+          parent.postMessage({ type: 'exe-scorm', method, args }, '*');
+        }
         return result;
       };
     }
@@ -82,7 +94,8 @@ export async function renderElpx(options: RenderElpxOptions): Promise<RenderedEl
   const dispose = mount(iframe, {
     entries: loaded.entries.files,
     indexEntry: loaded.indexPath,
-    filename: iframe.title,
+    filename: `${iframe.title}.elpx`,
+    bytes: loaded.bytes,
   }, bridge);
   if (bridge.trim()) window.addEventListener('message', receive);
   function cleanup() {

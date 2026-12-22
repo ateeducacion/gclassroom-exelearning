@@ -4,6 +4,8 @@ export interface LoadedElpx {
   sessionId: string;
   indexPath: string;
   entries: ZipEntries;
+  /** The original package, for the course's own download button. */
+  bytes: ArrayBuffer;
   /** Total uncompressed size in bytes, useful for diagnostics. */
   totalSize: number;
 }
@@ -30,6 +32,7 @@ export function loadElpx(bytes: ArrayBuffer | Uint8Array, options: LoadElpxOptio
     sessionId: options.sessionId ?? randomSessionId(),
     indexPath,
     entries,
+    bytes: bytes instanceof ArrayBuffer ? bytes : bytes.slice().buffer,
     totalSize,
   };
 }
