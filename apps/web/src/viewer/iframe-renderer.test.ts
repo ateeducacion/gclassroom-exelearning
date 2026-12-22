@@ -44,7 +44,7 @@ async function render() {
     new Function('window', 'parent', child + '\n;' + mounted.bridge)(win, win.parent);
     return win;
   };
-  return { runtime, page, bytes };
+  return { runtime, page, bytes, destroy: rendered.destroy };
 }
 
 afterEach(() => document.body.replaceChildren());
@@ -76,6 +76,34 @@ describe('SCORM state from one page of the course to the next', () => {
     expect(fresh.API.LMSInitialize('')).toBe('true');
     expect(fresh.API.LMSGetValue('cmi.suspend_data')).toBe('');
     expect(fresh.API_1484_11.Initialize('')).toBe('true');
+  });
+
+  it('carries the score across pages and stops forwarding changes on close', async () => {
+    const { runtime, page, destroy } = await render();
+    const first = page().API_1484_11;
+    first.Initialize('');
+    first.SetValue('cmi.score.scaled', '0.8');
+    first.Commit('');
+    const next = page().API_1484_11;
+    next.Initialize('');
+    expect(next.GetValue('cmi.score.scaled')).toBe('0.8');
+    expect(runtime.computeScore(10).pointsEarned).toBe(8);
+
+    await destroy();
+    next.SetValue('cmi.score.scaled', '0.5');
+    expect(runtime.computeScore(10).pointsEarned).toBe(8);
+  });
+
+  it('gives a newly opened course its own attempt', async () => {
+    const first = await render();
+    const api = first.page().API;
+    api.LMSInitialize('');
+    api.LMSSetValue('cmi.suspend_data', 'page=2');
+    const second = await render();
+    const other = second.page().API;
+    other.LMSInitialize('');
+    expect(other.LMSGetValue('cmi.suspend_data')).toBe('');
+    expect(first.runtime.scorm12.state.data['cmi.suspend_data']).toBe('page=2');
   });
 
   it('gives the reader the original package to download', async () => {

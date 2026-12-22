@@ -18,7 +18,6 @@ export function renderHome(root: HTMLElement): void {
           <div><dt>Google client id</dt><dd>${GOOGLE_CLIENT_ID ? 'Configured' : 'Missing <code>VITE_GOOGLE_CLIENT_ID</code>'}</dd></div>
           <div><dt>Backend URL</dt><dd>${BACKEND_BASE_URL ? `<code>${BACKEND_BASE_URL}</code>` : 'Missing <code>VITE_BACKEND_BASE_URL</code>'}</dd></div>
           <div><dt>Backend health</dt><dd id="backend-health">Checking…</dd></div>
-          <div><dt>Service-worker scope</dt><dd><code>${APP_BASE_URL}elpx-runtime/</code></dd></div>
         </dl>
       </section>
 

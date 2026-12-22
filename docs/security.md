@@ -14,11 +14,10 @@
   header — never `localStorage`.
 - **Cross-origin attachment injection** — The Classroom add-on iframes only
   load URLs whose prefix matches what we register in the Marketplace SDK.
-  We additionally restrict the SW scope to `/elpx-runtime/`.
-- **`.elpx` content executing privileged code** — Activity HTML runs in a
-  sandboxed iframe (`allow-scripts allow-same-origin allow-popups`). We do
-  not pass cookies or storage. The bridge script gives content access only
-  to the SCORM adapter; it cannot reach the rest of the parent page.
+- **Activity scripts** run in a sandboxed iframe with an opaque origin.
+  The shared reader keeps temporary course storage separate from the add-on.
+  The [SCORM adapter](scorm-runtime.md) accepts supported calls from the active
+  course frame. Author scripts can still make external network requests.
 
 ## Refresh token handling
 
