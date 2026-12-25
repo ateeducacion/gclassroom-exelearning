@@ -1,3 +1,4 @@
+export const DEFAULT_LIMITS: { readonly maxCompressedBytes: number };
 export type PackageEntries = ReadonlyMap<string, Uint8Array | Blob>;
 export class ZipReadError extends Error {
   readonly code: 'NOT_A_ZIP' | 'TOO_MANY_ENTRIES' | 'PACKAGE_TOO_LARGE' | 'UNSAFE_ENTRY' | 'CORRUPT';

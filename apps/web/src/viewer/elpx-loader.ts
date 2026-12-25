@@ -1,4 +1,4 @@
-import { readPackage, ZipReadError, type PackageEntries } from '../../vendor/reader/mount.js';
+import { DEFAULT_LIMITS, readPackage, ZipReadError, type PackageEntries } from '../../vendor/reader/mount.js';
 
 export interface LoadedElpx {
   sessionId: string;
@@ -22,6 +22,10 @@ const READ_ERRORS: Record<ZipReadError['code'], string> = {
   UNSAFE_ENTRY: 'The .elpx package contains a file with an invalid name.',
   CORRUPT: 'The .elpx package is damaged and cannot be read.',
 };
+
+export function checkPackageSize(size: number | undefined): void {
+  if (size !== undefined && size > DEFAULT_LIMITS.maxCompressedBytes) throw new Error(READ_ERRORS.PACKAGE_TOO_LARGE);
+}
 
 /**
  * Top-level entrypoint for the viewer: takes the .elpx downloaded from Drive

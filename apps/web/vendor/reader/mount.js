@@ -2,7 +2,7 @@ import './exe-external-media-host.min.js';
 import child from './exe-external-media-child.min.js?raw';
 import { PREVIEW_SANDBOX, renderPackage } from './package-reader.min.js';
 
-export { readPackage, ZipReadError } from './package-reader.min.js';
+export { DEFAULT_LIMITS, readPackage, ZipReadError } from './package-reader.min.js';
 
 export function mount(frame, input, bridge = '') {
   frame.setAttribute('sandbox', PREVIEW_SANDBOX);

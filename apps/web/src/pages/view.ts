@@ -2,7 +2,7 @@ import { DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE } from '../config';
 import { getTokenClient } from '../auth/google-token-client';
 import { downloadFile, getFileMetadata } from '../drive/drive-api';
 import { extractDriveFileId, summarizeElpxFile } from '../drive/metadata';
-import { loadElpx } from '../viewer/elpx-loader';
+import { checkPackageSize, loadElpx } from '../viewer/elpx-loader';
 import { renderElpx } from '../viewer/iframe-renderer';
 import { StatusView, formatError, requireElement } from '../ui/status';
 
@@ -49,7 +49,7 @@ export async function renderView(root: HTMLElement): Promise<void> {
         return;
       }
       const log = (msg: string) => {
-        sourceInfo.innerHTML = `<code>${target!.fileId}</code> — ${msg}`;
+        sourceInfo.textContent = `${target!.fileId} — ${msg}`;
         status.set(msg, 'info');
       };
 
@@ -60,10 +60,11 @@ export async function renderView(root: HTMLElement): Promise<void> {
       const summary = summarizeElpxFile(meta);
       if (!summary.isLikelyElpx) {
         status.set(`Cannot open this file: ${summary.rejectionReason}`, 'error');
-        sourceInfo.innerHTML = `<code>${target.fileId}</code> — ${summary.rejectionReason}`;
+        sourceInfo.textContent = `${target.fileId} — ${summary.rejectionReason}`;
         return;
       }
 
+      checkPackageSize(summary.size);
       log('Downloading file from Drive…');
       const blob = await downloadFile(target.fileId, { accessToken, resourceKey: target.resourceKey });
       log(`Downloaded ${blob.size} bytes. Extracting…`);
@@ -73,7 +74,7 @@ export async function renderView(root: HTMLElement): Promise<void> {
 
       await renderElpx({ container: previewHost, loaded, scorm12: null, scorm2004: null, title: 'Standalone viewer' });
       status.set(`Loaded "${meta.name}".`, 'success');
-      sourceInfo.innerHTML = `<code>${target.fileId}</code> — ${meta.name}`;
+      sourceInfo.textContent = `${target.fileId} — ${meta.name}`;
     } catch (error) {
       status.set(formatError(error), 'error');
     }

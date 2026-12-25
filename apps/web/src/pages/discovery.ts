@@ -1,15 +1,14 @@
-import { APP_BASE_URL, CLASSROOM_TEACHER_SCOPES, DRIVE_FILE_SCOPE, DRIVE_UPLOAD_FOLDER_NAME } from '../config';
+import { CLASSROOM_TEACHER_SCOPES, DRIVE_FILE_SCOPE, DRIVE_UPLOAD_FOLDER_NAME } from '../config';
 import { parseClassroomContext, validateContext, ClassroomContextError } from '../classroom/context';
 import { getTokenClient } from '../auth/google-token-client';
 import { openElpxPicker } from '../drive/picker';
 import { uploadElpxToDrive } from '../drive/upload';
 import { extractDriveFileId, summarizeElpxFile } from '../drive/metadata';
 import { getFileMetadata, downloadFile } from '../drive/drive-api';
-import { createAddOnAttachment } from '../classroom/api';
-import { postAttachment } from '../api/backend-client';
-import { loadElpx } from '../viewer/elpx-loader';
+import { attachCourse, courseTitle, type SelectedCourse } from '../classroom/attachment';
+import { checkPackageSize, loadElpx } from '../viewer/elpx-loader';
 import { renderElpx } from '../viewer/iframe-renderer';
-import { StatusView, formatError, requireElement } from '../ui/status';
+import { StatusView, formActions, requireElement, escapeHtml } from '../ui/status';
 
 export async function renderDiscovery(root: HTMLElement): Promise<void> {
   const ctx = parseClassroomContext(window.location.href);
@@ -34,7 +33,7 @@ export async function renderDiscovery(root: HTMLElement): Promise<void> {
       <section class="toolbar">
         <div>
           <h1>Attach eXeLearning resource</h1>
-          <p>Course <code>${validatedCtx.courseId}</code> · Item <code>${validatedCtx.itemId}</code> · ${validatedCtx.itemType}</p>
+          <p>Course <code>${escapeHtml(validatedCtx.courseId!)}</code> · Item <code>${escapeHtml(validatedCtx.itemId!)}</code> · ${escapeHtml(validatedCtx.itemType!)}</p>
         </div>
       </section>
 
@@ -81,162 +80,109 @@ export async function renderDiscovery(root: HTMLElement): Promise<void> {
   const previewHost = requireElement(root, '#preview-host');
 
   const tokenClient = getTokenClient({ scopes: [DRIVE_FILE_SCOPE, ...CLASSROOM_TEACHER_SCOPES] });
-  let selected: { fileId: string; name: string; mimeType: string; resourceKey?: string } | null = null;
-  let lastRendered: Awaited<ReturnType<typeof renderElpx>> | null = null;
+  const signIn = requireElement<HTMLButtonElement>(root, '#signin');
+  let signedIn = false;
+  let previousTitle = '';
+  let selected: SelectedCourse | null = null;
+  let lastRendered: Awaited<ReturnType<typeof renderElpx>> | undefined;
 
-  requireElement<HTMLButtonElement>(root, '#signin').addEventListener('click', async () => {
-    try {
-      await tokenClient.getAccessToken({ interactive: true, hint: validatedCtx.loginHint ?? undefined });
-      [pickBtn, uploadBtn, pasteUrl, pasteBtn].forEach((b) => (b.disabled = false));
-      status.set('Signed in. Select or upload an .elpx file.', 'success');
-    } catch (error) {
-      status.set(formatError(error), 'error');
-    }
+  const action = formActions(status, busy => {
+    signIn.disabled = titleInput.disabled = maxPointsInput.disabled = busy;
+    for (const control of [pickBtn, uploadBtn, uploadInput, pasteUrl, pasteBtn]) control.disabled = busy || !signedIn;
+    createBtn.disabled = busy || !selected;
   });
 
-  pickBtn.addEventListener('click', async () => {
-    try {
-      const accessToken = await tokenClient.getAccessToken();
-      const picked = await openElpxPicker({ accessToken });
-      if (!picked) { status.set('No file selected.', 'info'); return; }
-      await onPicked(picked.fileId, picked.resourceKey);
-    } catch (error) {
-      status.set(formatError(error), 'error');
-    }
+  action(signIn, async () => {
+    await tokenClient.getAccessToken({ interactive: true, hint: validatedCtx.loginHint ?? undefined });
+    signedIn = true;
+    status.set('Signed in. Select or upload an .elpx file.', 'success');
+  });
+
+  action(pickBtn, async () => {
+    const accessToken = await tokenClient.getAccessToken();
+    const picked = await openElpxPicker({ accessToken });
+    if (!picked) { status.set('No file selected.', 'info'); return; }
+    await preview(picked);
   });
 
   uploadBtn.addEventListener('click', () => uploadInput.click());
-  uploadInput.addEventListener('change', async () => {
+  action(uploadInput, async () => {
     const file = uploadInput.files?.[0];
     if (!file) return;
-    try {
-      const accessToken = await tokenClient.getAccessToken();
-      status.set(`Uploading ${file.name} to Drive…`, 'info');
-      const meta = await uploadElpxToDrive({
-        accessToken,
-        file,
-        parentFolderName: DRIVE_UPLOAD_FOLDER_NAME,
-      });
-      await onPicked(meta.id, meta.resourceKey);
-      status.set(`Uploaded "${meta.name}" to your Drive.`, 'success');
-    } catch (error) {
-      status.set(formatError(error), 'error');
-    }
+    uploadInput.value = '';
+    await preview(file);
   });
 
-  pasteBtn.addEventListener('click', async () => {
+  action(pasteBtn, async () => {
     const value = pasteUrl.value.trim();
     if (!value) { status.set('Paste a Drive URL or fileId first.', 'warn'); return; }
-    const ref = extractDriveFileId(value);
-    if (!ref) { status.set('Could not extract a Drive fileId from that input.', 'error'); return; }
-    await onPicked(ref.fileId, ref.resourceKey);
+    await preview(extractDriveFileId(value));
   });
 
-  createBtn.addEventListener('click', async () => {
-    if (!selected) return;
-    const title = titleInput.value.trim() || selected.name;
+  action(createBtn, async () => {
+    const current = selected;
+    if (!current) return;
+    const title = titleInput.value.trim() || current.name;
     const maxPoints = Number(maxPointsInput.value);
     if (!Number.isFinite(maxPoints) || maxPoints <= 0) {
       status.set('Maximum points must be a positive number.', 'error');
       return;
     }
-    try {
-      status.set('Creating Classroom add-on attachment…', 'info');
-      const accessToken = await tokenClient.getAccessToken();
+    status.set('Creating Classroom add-on attachment…', 'info');
+    const accessToken = await tokenClient.getAccessToken();
 
-      const refParam = encodeURIComponent(`${validatedCtx.courseId}:${validatedCtx.itemId}:${selected.fileId}`);
-      const baseOrigin = `${window.location.origin}${APP_BASE_URL}`;
-      const attachment = await createAddOnAttachment(
-        {
-          courseId: validatedCtx.courseId!,
-          itemId: validatedCtx.itemId!,
-          itemType: validatedCtx.itemType as 'COURSE_WORK' | 'COURSE_WORK_MATERIAL' | 'ANNOUNCEMENT',
-          body: {
-            title,
-            teacherViewUri: { uri: `${baseOrigin}addon/teacher?attachmentRef=${refParam}` },
-            studentViewUri: { uri: `${baseOrigin}addon/student?attachmentRef=${refParam}` },
-            studentWorkReviewUri: { uri: `${baseOrigin}addon/review?attachmentRef=${refParam}` },
-            maxPoints,
-          },
-        },
-        { accessToken },
-      );
-
-      // Persist metadata in our backend so the student/teacher views can resolve the
-      // attachmentRef → driveFileId mapping without going back to Classroom.
-      await postAttachment(
-        {
-          attachmentId: attachment.id,
-          courseId: validatedCtx.courseId!,
-          itemId: validatedCtx.itemId!,
-          itemType: validatedCtx.itemType,
-          driveFileId: selected.fileId,
-          driveResourceKey: selected.resourceKey,
-          title,
-          maxPoints,
-          gradingMode: 'review', // default; teacher can upgrade to 'automatic' later
-        },
-        accessToken,
-      );
-
-      status.set(`Attachment created (${attachment.id}). Close this dialog to return to Classroom.`, 'success');
-      createBtn.disabled = true;
-    } catch (error) {
-      status.set(formatError(error), 'error');
-    }
+    selected = null;
+    const id = await attachCourse({
+      courseId: validatedCtx.courseId!,
+      itemId: validatedCtx.itemId!,
+      itemType: validatedCtx.itemType as 'COURSE_WORK' | 'COURSE_WORK_MATERIAL' | 'ANNOUNCEMENT',
+    }, current, title, maxPoints, accessToken);
+    status.set(`Attachment created (${id}). Close this dialog to return to Classroom.`, 'success');
   });
 
-  async function onPicked(fileId: string, resourceKey?: string): Promise<void> {
-    try {
-      status.set('Fetching Drive metadata…', 'info');
-      const accessToken = await tokenClient.getAccessToken();
-      const meta = await getFileMetadata(fileId, { accessToken, resourceKey });
-      const elpx = summarizeElpxFile(meta);
-      if (!elpx.isLikelyElpx) {
-        status.set(`Selected file is not a usable .elpx: ${elpx.rejectionReason}`, 'error');
-        return;
-      }
-      const blob = await downloadFile(fileId, { accessToken, resourceKey });
-      selected = { fileId, name: meta.name, mimeType: meta.mimeType, resourceKey };
-      titleInput.value = titleInput.value || stripExtension(meta.name);
-
-      summary.innerHTML = `
-        <dl class="diagnostics">
-          <div><dt>Name</dt><dd>${escapeHtml(meta.name)}</dd></div>
-          <div><dt>File id</dt><dd><code>${escapeHtml(meta.id)}</code></dd></div>
-          <div><dt>Size</dt><dd>${formatSize(elpx.size)}</dd></div>
-          <div><dt>Modified</dt><dd>${meta.modifiedTime ?? '—'}</dd></div>
-        </dl>`;
-
-      // Render preview using the SW-backed viewer (no SCORM adapters in discovery).
-      const loaded = await loadElpx(blob);
-      lastRendered?.destroy();
-      lastRendered = await renderElpx({ container: previewHost, loaded, scorm12: null, scorm2004: null });
-      createBtn.disabled = false;
-      status.set('Preview ready.', 'success');
-    } catch (error) {
-      status.set(formatError(error), 'error');
+  async function preview(source: File | { fileId: string; resourceKey?: string } | null): Promise<void> {
+    selected = null;
+    if (titleInput.value === previousTitle) titleInput.value = '';
+    summary.textContent = 'No file selected.';
+    await lastRendered?.destroy();
+    lastRendered = undefined;
+    if (!source) throw new Error('Could not extract a Drive fileId from that input.');
+    const accessToken = await tokenClient.getAccessToken();
+    if (source instanceof File) {
+      checkPackageSize(source.size);
+      status.set(`Uploading ${source.name} to Drive…`, 'info');
+      const uploaded = await uploadElpxToDrive({ accessToken, file: source, parentFolderName: DRIVE_UPLOAD_FOLDER_NAME });
+      source = { fileId: uploaded.id, resourceKey: uploaded.resourceKey };
     }
+    const { fileId, resourceKey } = source;
+    status.set('Fetching Drive metadata…', 'info');
+    const meta = await getFileMetadata(fileId, { accessToken, resourceKey });
+    const elpx = summarizeElpxFile(meta);
+    if (!elpx.isLikelyElpx) throw new Error(`Selected file is not a usable .elpx: ${elpx.rejectionReason}`);
+    checkPackageSize(elpx.size);
+    const blob = await downloadFile(fileId, { accessToken, resourceKey });
+    const loaded = await loadElpx(blob);
+    lastRendered = await renderElpx({ container: previewHost, loaded, scorm12: null, scorm2004: null });
+
+    selected = { fileId, name: meta.name, resourceKey };
+    previousTitle = courseTitle(meta.name);
+    titleInput.value ||= previousTitle;
+    summary.innerHTML = `
+      <dl class="diagnostics">
+        <div><dt>Name</dt><dd>${escapeHtml(meta.name)}</dd></div>
+        <div><dt>File id</dt><dd><code>${escapeHtml(meta.id)}</code></dd></div>
+        <div><dt>Size</dt><dd>${formatSize(elpx.size)}</dd></div>
+        <div><dt>Modified</dt><dd>${escapeHtml(meta.modifiedTime ?? '—')}</dd></div>
+      </dl>`;
+
+    status.set('Preview ready.', 'success');
   }
 }
 
-function stripExtension(name: string): string {
-  const idx = name.lastIndexOf('.');
-  return idx > 0 ? name.slice(0, idx) : name;
-}
 
 function formatSize(bytes: number | undefined): string {
   if (!bytes) return '—';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => {
-    const entities: Record<string, string> = {
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    };
-    return entities[char] ?? char;
-  });
 }
