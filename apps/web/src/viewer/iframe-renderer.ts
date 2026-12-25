@@ -92,7 +92,7 @@ export async function renderElpx(options: RenderElpxOptions): Promise<RenderedEl
     scorm2004 && childApi('API_1484_11', __SCORM_CHILD__[1], ['Initialize', 'SetValue', 'Commit', 'Terminate'], scorm2004.state.data),
   ].join('\n');
   const dispose = mount(iframe, {
-    entries: loaded.entries.files,
+    entries: loaded.entries,
     indexEntry: loaded.indexPath,
     filename: `${iframe.title}.elpx`,
     bytes: loaded.bytes,

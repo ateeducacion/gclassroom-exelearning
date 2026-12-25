@@ -61,8 +61,7 @@ export async function renderStudent(root: HTMLElement): Promise<void> {
       accessToken,
       resourceKey: attachment.driveResourceKey,
     });
-    const bytes = await blob.arrayBuffer();
-    const loaded = loadElpx(bytes);
+    const loaded = await loadElpx(blob);
 
     let attempt = initAttempt({
       attachmentId: attachment.attachmentId,

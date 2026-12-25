@@ -16,10 +16,10 @@ const child = readFileSync('vendor/reader/exe-external-media-child.min.js', 'utf
 async function render() {
   const runtime = createScormRuntime();
   const container = document.body.appendChild(document.createElement('div'));
-  const bytes = new ArrayBuffer(3);
+  const bytes = new Blob(['zip']);
   const rendered = await renderElpx({
     container,
-    loaded: { sessionId: 's', indexPath: 'index.html', totalSize: 0, bytes, entries: { files: new Map() } } as never,
+    loaded: { sessionId: 's', indexPath: 'index.html', totalSize: 0, bytes, entries: new Map() } as never,
     scorm12: runtime.scorm12,
     scorm2004: runtime.scorm2004,
   });

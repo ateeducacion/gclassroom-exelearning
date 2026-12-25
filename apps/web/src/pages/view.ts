@@ -68,9 +68,8 @@ export async function renderView(root: HTMLElement): Promise<void> {
       const blob = await downloadFile(target.fileId, { accessToken, resourceKey: target.resourceKey });
       log(`Downloaded ${blob.size} bytes. Extracting…`);
 
-      const bytes = await blob.arrayBuffer();
-      const loaded = loadElpx(bytes);
-      log(`Extracted ${loaded.entries.files.size} files. Rendering…`);
+      const loaded = await loadElpx(blob);
+      log(`Extracted ${loaded.entries.size} files. Rendering…`);
 
       await renderElpx({ container: previewHost, loaded, scorm12: null, scorm2004: null, title: 'Standalone viewer' });
       status.set(`Loaded "${meta.name}".`, 'success');

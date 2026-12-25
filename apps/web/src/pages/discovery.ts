@@ -81,7 +81,7 @@ export async function renderDiscovery(root: HTMLElement): Promise<void> {
   const previewHost = requireElement(root, '#preview-host');
 
   const tokenClient = getTokenClient({ scopes: [DRIVE_FILE_SCOPE, ...CLASSROOM_TEACHER_SCOPES] });
-  let selected: { fileId: string; name: string; mimeType: string; resourceKey?: string; bytes?: ArrayBuffer } | null = null;
+  let selected: { fileId: string; name: string; mimeType: string; resourceKey?: string } | null = null;
   let lastRendered: Awaited<ReturnType<typeof renderElpx>> | null = null;
 
   requireElement<HTMLButtonElement>(root, '#signin').addEventListener('click', async () => {
@@ -197,8 +197,7 @@ export async function renderDiscovery(root: HTMLElement): Promise<void> {
         return;
       }
       const blob = await downloadFile(fileId, { accessToken, resourceKey });
-      const bytes = await blob.arrayBuffer();
-      selected = { fileId, name: meta.name, mimeType: meta.mimeType, resourceKey, bytes };
+      selected = { fileId, name: meta.name, mimeType: meta.mimeType, resourceKey };
       titleInput.value = titleInput.value || stripExtension(meta.name);
 
       summary.innerHTML = `
@@ -210,7 +209,7 @@ export async function renderDiscovery(root: HTMLElement): Promise<void> {
         </dl>`;
 
       // Render preview using the SW-backed viewer (no SCORM adapters in discovery).
-      const loaded = loadElpx(bytes);
+      const loaded = await loadElpx(blob);
       lastRendered?.destroy();
       lastRendered = await renderElpx({ container: previewHost, loaded, scorm12: null, scorm2004: null });
       createBtn.disabled = false;
