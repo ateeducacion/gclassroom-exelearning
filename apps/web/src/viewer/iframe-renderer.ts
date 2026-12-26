@@ -1,19 +1,7 @@
 import type { Scorm12Api } from '../scorm/scorm12';
 import type { Scorm2004Api } from '../scorm/scorm2004';
-import { registerElpxSession, clearElpxSession } from './service-worker-router';
+import { mount } from '../../vendor/reader/mount.js';
 import type { LoadedElpx } from './elpx-loader';
-
-export interface ScormHostExposed {
-  sessionId: string;
-  scorm12: Scorm12Api | null;
-  scorm2004: Scorm2004Api | null;
-}
-
-declare global {
-  interface Window {
-    __gclassroomScormHost?: ScormHostExposed;
-  }
-}
 
 export interface RenderElpxOptions {
   /** Root element where the iframe will be inserted. */
@@ -26,8 +14,6 @@ export interface RenderElpxOptions {
   scorm2004?: Scorm2004Api | null;
   /** Optional id to set on the iframe (defaults to elpx-frame-{sessionId}). */
   iframeId?: string;
-  /** Iframe sandbox allowlist; defaults to a tight set that still permits SCORM JS. */
-  sandbox?: string;
   /** Title for the iframe (a11y). */
   title?: string;
 }
@@ -38,46 +24,86 @@ export interface RenderedElpx {
   destroy: () => Promise<void>;
 }
 
-const DEFAULT_SANDBOX = 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
+declare const __SCORM_CHILD__: [string, string];
 
-/**
- * Mount an .elpx package inside a sandboxed iframe served by the elpx-runtime
- * service worker. SCORM adapters are exposed on `window.__gclassroomScormHost`
- * so the bridge script injected into index.html can wire `window.API` /
- * `window.API_1484_11` synchronously when content loads.
- */
+const active = new WeakMap<HTMLElement, () => void>();
+
+// Run the same synchronous adapters locally. Only successful mutations cross the frame.
+// Each page of the course is a new document. The media child, which runs before this, gives it
+// a session storage that lasts from one page to the next: the state goes on from there.
+function childApi(name: string, factory: string, methods: string[], initial: Record<string, string>) {
+  return `(() => {
+    const key = 'exe-scorm:${name}';
+    let initial = ${JSON.stringify(initial)};
+    try {
+      const data = JSON.parse(window.sessionStorage.getItem(key));
+      if (data && typeof data === 'object' && !Array.isArray(data) &&
+          Object.values(data).every(value => typeof value === 'string')) initial = data;
+    } catch { /* A damaged page snapshot must not prevent startup. */ }
+    const api = (${factory})({ initial });
+    for (const method of ${JSON.stringify(methods)}) {
+      const call = api[method].bind(api);
+      api[method] = (...args) => {
+        const result = call(...args);
+        if (result === 'true') {
+          window.sessionStorage.setItem(key, JSON.stringify(api.state.data));
+          parent.postMessage({ type: 'exe-scorm', method, args }, '*');
+        }
+        return result;
+      };
+    }
+    window.${name} = api;
+  })();`;
+}
+
 export async function renderElpx(options: RenderElpxOptions): Promise<RenderedElpx> {
-  const { loaded, container } = options;
-
-  // Expose the SCORM host BEFORE we set iframe.src so the bridge script
-  // running inside the iframe finds it on first paint.
-  window.__gclassroomScormHost = {
-    sessionId: loaded.sessionId,
-    scorm12: options.scorm12 ?? null,
-    scorm2004: options.scorm2004 ?? null,
-  };
-
-  const { url } = await registerElpxSession(loaded);
-
+  const { container, loaded, scorm12, scorm2004 } = options;
+  active.get(container)?.();
   const iframe = document.createElement('iframe');
   iframe.id = options.iframeId ?? `elpx-frame-${loaded.sessionId}`;
   iframe.className = 'preview-frame';
   iframe.title = options.title ?? 'eXeLearning activity';
-  iframe.setAttribute('sandbox', options.sandbox ?? DEFAULT_SANDBOX);
-  iframe.setAttribute('referrerpolicy', 'no-referrer');
-  iframe.src = url;
-
   container.replaceChildren(iframe);
 
-  return {
-    iframe,
-    sessionId: loaded.sessionId,
-    destroy: async () => {
-      iframe.remove();
-      if (window.__gclassroomScormHost?.sessionId === loaded.sessionId) {
-        window.__gclassroomScormHost = undefined;
+  function receive(event: MessageEvent) {
+    if (!iframe.isConnected || event.source !== iframe.contentWindow || event.origin !== 'null') return;
+    const { type, method, args } = event.data ?? {};
+    if (type !== 'exe-scorm' || !Array.isArray(args) || args.length > 2 ||
+        !args.every(value => typeof value === 'string')) return;
+    const [key, value] = args;
+    if (typeof key !== 'string') return;
+    if (args.length === 2 && typeof value === 'string' && key.startsWith('cmi.')) {
+      if (method === 'LMSSetValue') scorm12?.LMSSetValue(key, value);
+      if (method === 'SetValue') scorm2004?.SetValue(key, value);
+    } else if (args.length === 1 && key === '') {
+      switch (method) {
+        case 'LMSInitialize': scorm12?.LMSInitialize(''); break;
+        case 'LMSCommit': scorm12?.LMSCommit(''); break;
+        case 'LMSFinish': scorm12?.LMSFinish(''); break;
+        case 'Initialize': scorm2004?.Initialize(''); break;
+        case 'Commit': scorm2004?.Commit(''); break;
+        case 'Terminate': scorm2004?.Terminate(''); break;
       }
-      await clearElpxSession(loaded.sessionId);
-    },
-  };
+    }
+  }
+
+  const bridge = [
+    scorm12 && childApi('API', __SCORM_CHILD__[0], ['LMSInitialize', 'LMSSetValue', 'LMSCommit', 'LMSFinish'], scorm12.state.data),
+    scorm2004 && childApi('API_1484_11', __SCORM_CHILD__[1], ['Initialize', 'SetValue', 'Commit', 'Terminate'], scorm2004.state.data),
+  ].join('\n');
+  const dispose = mount(iframe, {
+    entries: loaded.entries,
+    indexEntry: loaded.indexPath,
+    filename: `${iframe.title}.elpx`,
+    bytes: loaded.bytes,
+  }, bridge);
+  if (bridge.trim()) window.addEventListener('message', receive);
+  function cleanup() {
+    if (active.get(container) !== cleanup) return;
+    active.delete(container);
+    window.removeEventListener('message', receive);
+    dispose();
+  }
+  active.set(container, cleanup);
+  return { iframe, sessionId: loaded.sessionId, destroy: async () => cleanup() };
 }

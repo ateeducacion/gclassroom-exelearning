@@ -14,11 +14,10 @@
   header — never `localStorage`.
 - **Cross-origin attachment injection** — The Classroom add-on iframes only
   load URLs whose prefix matches what we register in the Marketplace SDK.
-  We additionally restrict the SW scope to `/elpx-runtime/`.
-- **`.elpx` content executing privileged code** — Activity HTML runs in a
-  sandboxed iframe (`allow-scripts allow-same-origin allow-popups`). We do
-  not pass cookies or storage. The bridge script gives content access only
-  to the SCORM adapter; it cannot reach the rest of the parent page.
+- **Activity scripts** run in a sandboxed iframe with an opaque origin.
+  The shared reader keeps temporary course storage separate from the add-on.
+  The [SCORM adapter](scorm-runtime.md) accepts supported calls from the active
+  course frame. Author scripts can still make external network requests.
 
 ## Refresh token handling
 
@@ -55,13 +54,20 @@ Add custom domains as needed; never use `*` for CORS in production.
 `apps/web/index.html` sets a Content-Security-Policy that restricts:
 
 - `default-src` to `self` plus Google's identity / API hosts;
-- `frame-src` to Google's docs/drive/accounts hosts;
+- `frame-src` to Google's docs/drive/accounts hosts, the `data:` address the
+  shared reader loads the course from, and the players the external media
+  host mounts on the page (YouTube's no-cookie player, Vimeo, Dailymotion
+  and Mediateca);
+- `media-src` to `self` + `blob:`, and `font-src` to `self`, `blob:` and
+  `data:` (for the audio, video and fonts a course package carries);
 - `script-src` to `self` plus GIS + the Picker;
 - `worker-src` to `self` + `blob:` (for the elpx-runtime SW + content blobs).
 
-Inline `<script>` tags inside the .elpx are isolated by the iframe sandbox;
-they do not break the parent CSP because the iframe loads at the same
-origin but is sandboxed.
+Inline `<script>` tags inside the .elpx are isolated by the iframe sandbox.
+The reader loads the course from a `data:` address, so the browser applies
+this same policy inside the course frame. The package's own audio, video and
+fonts reach the course as `blob:` addresses and load; audio, video and fonts
+from another site are refused.
 
 ## Data retention
 

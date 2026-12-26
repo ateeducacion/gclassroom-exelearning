@@ -1,9 +1,11 @@
-import { extractElpx, findIndexHtml, type ZipEntries } from './zip-reader';
+import { DEFAULT_LIMITS, readPackage, ZipReadError, type PackageEntries } from '../../vendor/reader/mount.js';
 
 export interface LoadedElpx {
   sessionId: string;
   indexPath: string;
-  entries: ZipEntries;
+  entries: PackageEntries;
+  /** The original package, for the course's own download button. */
+  bytes: Blob;
   /** Total uncompressed size in bytes, useful for diagnostics. */
   totalSize: number;
 }
@@ -13,25 +15,52 @@ export interface LoadElpxOptions {
   sessionId?: string;
 }
 
+const READ_ERRORS: Record<ZipReadError['code'], string> = {
+  NOT_A_ZIP: 'File does not start with a ZIP signature; not a valid .elpx package.',
+  TOO_MANY_ENTRIES: 'The .elpx package has too many files to open here.',
+  PACKAGE_TOO_LARGE: 'The .elpx package is too large to open here.',
+  UNSAFE_ENTRY: 'The .elpx package contains a file with an invalid name.',
+  CORRUPT: 'The .elpx package is damaged and cannot be read.',
+};
+
+export function checkPackageSize(size: number | undefined): void {
+  if (size !== undefined && size > DEFAULT_LIMITS.maxCompressedBytes) throw new Error(READ_ERRORS.PACKAGE_TOO_LARGE);
+}
+
 /**
- * Top-level entrypoint for the viewer: takes raw .elpx bytes (already
- * downloaded from Drive or uploaded from disk) and returns the extracted
- * package plus the path to its index.html.
+ * Top-level entrypoint for the viewer: takes the .elpx downloaded from Drive
+ * and returns its entries plus the path to its index.html. Stored audio and
+ * video are parts of the Blob, not copies.
  */
-export function loadElpx(bytes: ArrayBuffer | Uint8Array, options: LoadElpxOptions = {}): LoadedElpx {
-  const entries = extractElpx(bytes);
+export async function loadElpx(bytes: Blob, options: LoadElpxOptions = {}): Promise<LoadedElpx> {
+  const { entries, totalUncompressedBytes } = await readPackage(bytes).catch((error: unknown) => {
+    throw error instanceof ZipReadError ? new Error(READ_ERRORS[error.code], { cause: error }) : error;
+  });
   const indexPath = findIndexHtml(entries);
   if (!indexPath) {
     throw new Error('The .elpx package does not contain an index.html — cannot render.');
   }
-  let totalSize = 0;
-  for (const data of entries.files.values()) totalSize += data.byteLength;
   return {
     sessionId: options.sessionId ?? randomSessionId(),
     indexPath,
     entries,
-    totalSize,
+    bytes,
+    totalSize: totalUncompressedBytes,
   };
+}
+
+/** Resolve which entry serves as the root index.html. */
+export function findIndexHtml(entries: PackageEntries): string | null {
+  // Prefer top-level index.html.
+  if (entries.has('index.html')) return 'index.html';
+  // Some packages put it under a top folder; pick the shallowest index.html.
+  let best: { path: string; depth: number } | null = null;
+  for (const path of entries.keys()) {
+    if (!path.toLowerCase().endsWith('/index.html')) continue;
+    const depth = path.split('/').length;
+    if (!best || depth < best.depth) best = { path, depth };
+  }
+  return best?.path ?? null;
 }
 
 function randomSessionId(): string {

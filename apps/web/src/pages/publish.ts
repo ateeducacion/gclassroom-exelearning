@@ -2,9 +2,10 @@ import { APP_BASE_URL, CLASSROOM_TEACHER_SCOPES, DRIVE_FILE_SCOPE } from '../con
 import { getTokenClient } from '../auth/google-token-client';
 import { extractDriveFileId, summarizeElpxFile } from '../drive/metadata';
 import { getFileMetadata } from '../drive/drive-api';
-import { listMyCourses, createCourseWork, createAddOnAttachment } from '../classroom/api';
-import { postAttachment } from '../api/backend-client';
-import { StatusView, formatError, requireElement, escapeHtml } from '../ui/status';
+import { listMyCourses, createCourseWork } from '../classroom/api';
+import { attachCourse, courseTitle, type SelectedCourse } from '../classroom/attachment';
+import { checkPackageSize } from '../viewer/elpx-loader';
+import { StatusView, formActions, requireElement, escapeHtml } from '../ui/status';
 
 export async function renderPublish(root: HTMLElement): Promise<void> {
   const params = new URL(window.location.href).searchParams;
@@ -51,117 +52,80 @@ export async function renderPublish(root: HTMLElement): Promise<void> {
 
   const tokenClient = getTokenClient({ scopes: [DRIVE_FILE_SCOPE, ...CLASSROOM_TEACHER_SCOPES] });
 
-  let resolvedFile: { fileId: string; resourceKey?: string; name: string } | null = null;
-
-  requireElement<HTMLButtonElement>(root, '#signin').addEventListener('click', async () => {
-    try {
-      const accessToken = await tokenClient.getAccessToken({ interactive: true });
-      const courses = await listMyCourses({ accessToken });
-      courseSelect.innerHTML = courses.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.section ? ` (${escapeHtml(c.section)})` : ''}</option>`).join('');
-      courseSelect.disabled = courses.length === 0;
-      resolveBtn.disabled = false;
-      status.set(`Signed in. ${courses.length} class${courses.length === 1 ? '' : 'es'} loaded.`, 'success');
-    } catch (error) {
-      status.set(formatError(error), 'error');
-    }
+  const signIn = requireElement<HTMLButtonElement>(root, '#signin');
+  let signedIn = false;
+  let previousTitle = '';
+  let resolvedFile: SelectedCourse | null = null;
+  const action = formActions(status, busy => {
+    signIn.disabled = fileInput.disabled = titleInput.disabled = maxPointsInput.disabled = busy;
+    courseSelect.disabled = busy || !courseSelect.options.length;
+    resolveBtn.disabled = busy || !signedIn;
+    createAddOnBtn.disabled = createLinkBtn.disabled = busy || !resolvedFile;
   });
 
-  resolveBtn.addEventListener('click', async () => {
-    try {
-      const ref = extractDriveFileId(fileInput.value);
-      if (!ref) { status.set('Could not extract a Drive fileId.', 'error'); return; }
-      const accessToken = await tokenClient.getAccessToken();
-      const meta = await getFileMetadata(ref.fileId, { accessToken, resourceKey: ref.resourceKey });
-      const summary = summarizeElpxFile(meta);
-      if (!summary.isLikelyElpx) {
-        status.set(`Not a usable .elpx: ${summary.rejectionReason}`, 'error');
-        return;
-      }
-      resolvedFile = { fileId: ref.fileId, resourceKey: ref.resourceKey, name: meta.name };
-      titleInput.value = titleInput.value || stripExtension(meta.name);
-      fileInfo.innerHTML = `<dl class="diagnostics"><div><dt>Name</dt><dd>${escapeHtml(meta.name)}</dd></div><div><dt>Size</dt><dd>${meta.size ?? '?'} B</dd></div></dl>`;
-      createAddOnBtn.disabled = false;
-      createLinkBtn.disabled = false;
-      status.set('File resolved.', 'success');
-    } catch (error) {
-      status.set(formatError(error), 'error');
-    }
+  action(signIn, async () => {
+    const accessToken = await tokenClient.getAccessToken({ interactive: true });
+    const courses = await listMyCourses({ accessToken });
+    courseSelect.innerHTML = courses.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.section ? ` (${escapeHtml(c.section)})` : ''}</option>`).join('');
+    signedIn = true;
+    status.set(`Signed in. ${courses.length} class${courses.length === 1 ? '' : 'es'} loaded.`, 'success');
   });
 
-  createAddOnBtn.addEventListener('click', async () => {
-    if (!resolvedFile) return;
+  function clearFile() {
+    if (titleInput.value === previousTitle) titleInput.value = '';
+    resolvedFile = null;
+    fileInfo.replaceChildren();
+    createAddOnBtn.disabled = createLinkBtn.disabled = true;
+  }
+  fileInput.addEventListener('input', clearFile);
+
+  action(resolveBtn, async () => {
+    clearFile();
+    const ref = extractDriveFileId(fileInput.value);
+    if (!ref) throw new Error('Could not extract a Drive fileId.');
+    const accessToken = await tokenClient.getAccessToken();
+    const meta = await getFileMetadata(ref.fileId, { accessToken, resourceKey: ref.resourceKey });
+    const summary = summarizeElpxFile(meta);
+    if (!summary.isLikelyElpx) throw new Error(`Not a usable .elpx: ${summary.rejectionReason}`);
+    checkPackageSize(summary.size);
+    resolvedFile = { ...ref, name: meta.name };
+    previousTitle = courseTitle(meta.name);
+    titleInput.value ||= previousTitle;
+    fileInfo.innerHTML = `<dl class="diagnostics"><div><dt>Name</dt><dd>${escapeHtml(meta.name)}</dd></div><div><dt>Size</dt><dd>${summary.size ?? '?'} B</dd></div></dl>`;
+    status.set('File resolved.', 'success');
+  });
+
+  action(createAddOnBtn, () => publish(false));
+  action(createLinkBtn, () => publish(true));
+
+  async function publish(asLink: boolean) {
+    const current = resolvedFile;
+    if (!current) return;
     const courseId = courseSelect.value;
+    const title = titleInput.value.trim() || courseTitle(current.name);
     const maxPoints = Number(maxPointsInput.value);
     if (!courseId || !Number.isFinite(maxPoints) || maxPoints <= 0) return;
-    try {
-      const accessToken = await tokenClient.getAccessToken();
-      // Step 1: create the courseWork (placeholder), so we have an itemId.
-      const work = await createCourseWork({ courseId, title: titleInput.value, maxPoints, state: 'PUBLISHED' }, { accessToken });
-      // Step 2: create the add-on attachment for that courseWork.
-      const refParam = encodeURIComponent(`${courseId}:${work.id}:${resolvedFile.fileId}`);
-      const baseOrigin = `${window.location.origin}${APP_BASE_URL}`;
-      const attachment = await createAddOnAttachment(
-        {
-          courseId,
-          itemId: work.id,
-          itemType: 'COURSE_WORK',
-          body: {
-            title: titleInput.value,
-            teacherViewUri: { uri: `${baseOrigin}addon/teacher?attachmentRef=${refParam}` },
-            studentViewUri: { uri: `${baseOrigin}addon/student?attachmentRef=${refParam}` },
-            studentWorkReviewUri: { uri: `${baseOrigin}addon/review?attachmentRef=${refParam}` },
-            maxPoints,
-          },
-        },
-        { accessToken },
-      );
-      await postAttachment(
-        {
-          attachmentId: attachment.id,
-          courseId,
-          itemId: work.id,
-          itemType: 'COURSE_WORK',
-          driveFileId: resolvedFile.fileId,
-          driveResourceKey: resolvedFile.resourceKey,
-          title: titleInput.value,
-          maxPoints,
-          gradingMode: 'review',
-        },
-        accessToken,
-      );
-      status.set(`Created add-on activity. Open Classroom and grade as needed.`, 'success');
-    } catch (error) {
-      status.set(`Add-on creation failed (you may not be eligible): ${formatError(error)}. Try the link fallback.`, 'warn');
-    }
-  });
-
-  createLinkBtn.addEventListener('click', async () => {
-    if (!resolvedFile) return;
-    const courseId = courseSelect.value;
-    const maxPoints = Number(maxPointsInput.value);
-    if (!courseId || !Number.isFinite(maxPoints) || maxPoints <= 0) return;
-    try {
-      const accessToken = await tokenClient.getAccessToken();
-      const linkUrl = `${window.location.origin}${APP_BASE_URL}view?fileId=${encodeURIComponent(resolvedFile.fileId)}`;
+    const accessToken = await tokenClient.getAccessToken();
+    if (asLink) {
+      const linkUrl = `${window.location.origin}${APP_BASE_URL}view?fileId=${encodeURIComponent(current.fileId)}`;
       await createCourseWork(
         {
           courseId,
-          title: titleInput.value,
+          title,
           description: 'Opens the activity in gclassroom-exelearning. Automatic grading is NOT available in this fallback mode.',
           maxPoints,
           state: 'PUBLISHED',
-          link: { url: linkUrl, title: titleInput.value },
+          link: { url: linkUrl, title },
         },
         { accessToken },
       );
       status.set('Assignment created with link fallback. Automatic grade passback will not work in this mode.', 'warn');
-    } catch (error) {
-      status.set(formatError(error), 'error');
+      return;
     }
-  });
-}
 
-function stripExtension(name: string): string {
-  const idx = name.lastIndexOf('.');
-  return idx > 0 ? name.slice(0, idx) : name;
+    const work = await createCourseWork({ courseId, title, maxPoints, state: 'PUBLISHED' }, { accessToken });
+    resolvedFile = null;
+    await attachCourse({ courseId, itemId: work.id, itemType: 'COURSE_WORK' }, current, title, maxPoints, accessToken);
+    status.set('Created add-on activity. Open Classroom and grade as needed.', 'success');
+  }
 }

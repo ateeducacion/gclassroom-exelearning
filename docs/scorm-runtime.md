@@ -4,63 +4,22 @@ This add-on emulates enough of the SCORM 1.2 and SCORM 2004 runtime APIs to
 capture grades from eXeLearning activities. It is *not* a full SCORM LMS — for
 example, sequencing and navigation are intentionally not implemented.
 
-## Architecture
+## Reader and SCORM state
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Student View page                             │
-│                                                                  │
-│  createScormRuntime() ──► { scorm12, scorm2004 }                 │
-│        │                                                         │
-│        ▼                                                         │
-│  window.__gclassroomScormHost = {                                │
-│      sessionId, scorm12, scorm2004                               │
-│  }                                                               │
-│        │                                                         │
-│        ▼                                                         │
-│  renderElpx() ──► <iframe src="/elpx-runtime/{sid}/index.html">  │
-│                                                                  │
-│   ┌─────────────────────────────────────────┐                    │
-│   │ Service Worker (public/elpx-runtime/sw.js)                   │
-│   │ serves index.html with bridge prepended                      │
-│   └─────────────────────────────────────────┘                    │
-│        │                                                         │
-│        ▼                                                         │
-│   <iframe>                                                       │
-│     bridge.js sets:                                              │
-│       window.API         = parent.__gclassroomScormHost.scorm12  │
-│       window.API_1484_11 = parent.__gclassroomScormHost.scorm2004│
-│                                                                  │
-│     eXeLearning content runs and calls LMSSetValue / SetValue    │
-└─────────────────────────────────────────────────────────────────┘
-```
+`loadElpx(bytes)` extracts the files in memory. `renderElpx()` mounts the
+shared package reader inside an opaque iframe. The reader resolves relative
+links and delivers local assets without registering a service worker.
 
-The bridge is **same-origin** (the SW serves on the same origin as the parent
-page) so the iframe can read `window.parent.__gclassroomScormHost` directly
-and synchronous SCORM calls work without postMessage round-trips.
+The course calls `window.API` (SCORM 1.2) or `window.API_1484_11` (SCORM 2004)
+synchronously in its own frame. Where the host provides an adapter, the
+course saves a snapshot after each successful change and sends the call
+to the add-on. The add-on checks the active frame, opaque origin, method
+and arguments before updating its own adapter.
 
-## Why a service worker?
-
-Two reasons:
-
-1. **Relative URLs** inside `index.html` (`<img src="img/foo.png">`,
-   `<link href="theme/style.css">`, `window.location.pathname`-based
-   navigation) only work if assets are served at real URLs. Blob URLs lose
-   the relationship between resources.
-2. **Same-origin** for SCORM. A blob URL has an opaque origin; the iframe
-   cannot access `window.parent` properties.
-
-## Session lifecycle
-
-- `loadElpx(bytes)` extracts the ZIP into a `Map<path, Uint8Array>` and mints
-  a `sessionId` (UUID).
-- `registerElpxSession(loaded)` posts `SET_SESSION` to the SW with the file
-  map and the bridge-injected `index.html`.
-- `clearElpxSession(sessionId)` posts `CLEAR_SESSION`. The renderer's
-  `destroy()` callback does this on iframe removal.
-
-The SW keeps sessions in memory only; on refresh, the parent page must
-re-register. This is by design — we never persist .elpx contents in the SW.
+When a learner follows a course link, the reader hands the saved data to
+the next page before its scripts run. Replacing or destroying the reader
+removes the message listener and releases the previous frame. Restoring a
+submission after a reload is a separate concern.
 
 ## SCORM 1.2 keys captured
 
