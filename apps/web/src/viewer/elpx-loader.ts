@@ -1,4 +1,4 @@
-import { DEFAULT_LIMITS, readPackage, ZipReadError, type PackageEntries } from '../../vendor/reader/mount.js';
+import { DEFAULT_LIMITS, readPackage, readPackageResponse, ZipReadError, type PackageEntries } from '../../vendor/reader/mount.js';
 
 export interface LoadedElpx {
   sessionId: string;
@@ -27,15 +27,21 @@ export function checkPackageSize(size: number | undefined): void {
   if (size !== undefined && size > DEFAULT_LIMITS.maxCompressedBytes) throw new Error(READ_ERRORS.PACKAGE_TOO_LARGE);
 }
 
+function readError(error: unknown): never {
+  throw error instanceof ZipReadError ? new Error(READ_ERRORS[error.code], { cause: error }) : error;
+}
+
+export function downloadPackage(response: Response): Promise<Blob> {
+  return readPackageResponse(response).catch(readError);
+}
+
 /**
  * Top-level entrypoint for the viewer: takes the .elpx downloaded from Drive
  * and returns its entries plus the path to its index.html. Stored audio and
  * video are parts of the Blob, not copies.
  */
 export async function loadElpx(bytes: Blob, options: LoadElpxOptions = {}): Promise<LoadedElpx> {
-  const { entries, totalUncompressedBytes } = await readPackage(bytes).catch((error: unknown) => {
-    throw error instanceof ZipReadError ? new Error(READ_ERRORS[error.code], { cause: error }) : error;
-  });
+  const { entries, totalUncompressedBytes } = await readPackage(bytes).catch(readError);
   const indexPath = findIndexHtml(entries);
   if (!indexPath) {
     throw new Error('The .elpx package does not contain an index.html — cannot render.');

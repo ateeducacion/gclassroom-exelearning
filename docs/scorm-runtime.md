@@ -13,13 +13,18 @@ links and delivers local assets without registering a service worker.
 The course calls `window.API` (SCORM 1.2) or `window.API_1484_11` (SCORM 2004)
 synchronously in its own frame. Where the host provides an adapter, the
 course saves a snapshot after each successful change and sends the call
-to the add-on. The add-on checks the active frame, opaque origin, method
-and arguments before updating its own adapter.
+over the active document's private port. The reader checks the frame and
+opaque origin during setup. The add-on checks the method and arguments
+before updating its adapter.
 
 When a learner follows a course link, the reader hands the saved data to
-the next page before its scripts run. Replacing or destroying the reader
-removes the message listener and releases the previous frame. Restoring a
-submission after a reload is a separate concern.
+the next page before its scripts run. Each document starts a new SCORM
+session on the same attempt, even after Finish or Terminate. The old port
+closes when the reader replaces the page or closes the course.
+
+Submit waits for any pending autosave and the latest complete snapshot.
+A failed write leaves progress pending for retry. Reloading the entire
+add-on does not restore an attempt.
 
 ## SCORM 1.2 keys captured
 

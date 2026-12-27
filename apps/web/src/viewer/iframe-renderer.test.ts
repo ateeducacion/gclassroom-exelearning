@@ -3,11 +3,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createScormRuntime } from '../scorm/runtime-bridge';
 import { renderElpx } from './iframe-renderer';
 
-const mounted = vi.hoisted(() => ({ input: {} as Record<string, unknown>, bridge: '' }));
+const mounted = vi.hoisted(() => ({
+  input: {} as Record<string, unknown>, bridge: '', beginPage: () => (_data: unknown) => {},
+}));
 vi.mock('../../vendor/reader/mount.js', () => ({
-  mount: (_frame: unknown, input: Record<string, unknown>, bridge: string) => {
-    Object.assign(mounted, { input, bridge });
-    return () => {};
+  mount: (frame: HTMLIFrameElement, input: Record<string, unknown>, bridge: string, beginPage: typeof mounted.beginPage) => {
+    Object.assign(mounted, { input, bridge, beginPage });
+    return () => frame.remove();
   },
 }));
 
@@ -25,17 +27,19 @@ async function render() {
   });
   // Model the reader's private storage channel across page loads.
   let state = '';
+  let active: (data: unknown) => void;
   const page = () => {
+    const handler = mounted.beginPage();
+    const receive = (message: unknown) => handler(message);
+    active = receive;
     const win: Record<string, any> = {
       name: '',
       __exeStorage: { state, save: (snapshot: string) => { state = snapshot; } },
       origin: 'null',
       addEventListener() {},
       document: { readyState: 'loading', addEventListener() {} },
-      parent: {
-        postMessage: (data: unknown) => window.dispatchEvent(new MessageEvent('message', {
-          source: rendered.iframe.contentWindow, origin: 'null', data: JSON.parse(JSON.stringify(data)),
-        } as never)),
+      __exePostMessage(data: unknown) {
+        if (active === receive) receive(structuredClone(data));
       },
     };
     for (const name of ['localStorage', 'sessionStorage']) {
@@ -92,6 +96,31 @@ describe('SCORM state from one page of the course to the next', () => {
     await destroy();
     next.SetValue('cmi.score.scaled', '0.5');
     expect(runtime.computeScore(10).pointsEarned).toBe(8);
+  });
+
+  it('starts the next page after Terminate without reopening the old session', async () => {
+    const { runtime, page } = await render();
+    const first = page();
+    const api = first.API_1484_11;
+    api.Initialize('');
+    api.SetValue('cmi.score.scaled', '0.3');
+    api.Commit('');
+    api.Terminate('');
+    expect(api.Initialize('')).toBe('false');
+    expect(runtime.computeScore(10).pointsEarned).toBe(3);
+    const second = page();
+    const next = second.API_1484_11;
+    expect(next.Initialize('')).toBe('true');
+    expect(next.GetValue('cmi.score.scaled')).toBe('0.3');
+    next.SetValue('cmi.score.scaled', '0.8');
+    first.__exePostMessage({ method: 'SetValue', args: ['cmi.score.scaled', '0.1'] });
+    second.__exePostMessage({ method: 'SetValue', args: ['invalid', '0'] });
+    second.__exePostMessage({ method: 'SetValue', args: ['cmi.score.scaled', 0] });
+    next.Commit('');
+    next.Terminate('');
+    expect(runtime.computeScore(10).pointsEarned).toBe(8);
+    expect(runtime.scorm2004.state.finished).toBe(true);
+    expect(runtime.scorm2004.state.data).not.toHaveProperty('invalid');
   });
 
   it('gives a newly opened course its own attempt', async () => {

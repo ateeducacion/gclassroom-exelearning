@@ -47,7 +47,7 @@ function childApi(name: string, factory: string, methods: string[], initial: Rec
         const result = call(...args);
         if (result === 'true') {
           window.sessionStorage.setItem(key, JSON.stringify(api.state.data));
-          parent.postMessage({ type: 'exe-scorm', method, args }, '*');
+          window.__exePostMessage?.({ method, args });
         }
         return result;
       };
@@ -65,10 +65,22 @@ export async function renderElpx(options: RenderElpxOptions): Promise<RenderedEl
   iframe.title = options.title ?? 'eXeLearning activity';
   container.replaceChildren(iframe);
 
-  function receive(event: MessageEvent) {
-    if (!iframe.isConnected || event.source !== iframe.contentWindow || event.origin !== 'null') return;
-    const { type, method, args } = event.data ?? {};
-    if (type !== 'exe-scorm' || !Array.isArray(args) || args.length > 2 ||
+  // A new document starts a fresh API session, but retains the attempt and CMI values.
+  // The reader retires the previous document's private port before activating this one.
+  function beginPage() {
+    for (const api of [scorm12, scorm2004]) {
+      if (api) {
+        api.state.initialized = false;
+        api.state.finished = false;
+      }
+    }
+    return receive;
+  }
+
+  function receive(data: unknown) {
+    if (!iframe.isConnected || !data || typeof data !== 'object') return;
+    const { method, args } = data as { method?: unknown; args?: unknown };
+    if (!Array.isArray(args) || args.length > 2 ||
         !args.every(value => typeof value === 'string')) return;
     const [key, value] = args;
     if (typeof key !== 'string') return;
@@ -96,12 +108,10 @@ export async function renderElpx(options: RenderElpxOptions): Promise<RenderedEl
     indexEntry: loaded.indexPath,
     filename: `${iframe.title}.elpx`,
     bytes: loaded.bytes,
-  }, bridge);
-  if (bridge.trim()) window.addEventListener('message', receive);
+  }, bridge, scorm12 || scorm2004 ? beginPage : undefined);
   function cleanup() {
     if (active.get(container) !== cleanup) return;
     active.delete(container);
-    window.removeEventListener('message', receive);
     dispose();
   }
   active.set(container, cleanup);

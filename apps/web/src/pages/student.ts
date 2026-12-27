@@ -73,6 +73,7 @@ export async function renderStudent(root: HTMLElement): Promise<void> {
     });
 
     let dirty = false;
+    let submitting = false;
 
     const runtime = createScormRuntime({
       onChange: () => {
@@ -90,7 +91,7 @@ export async function renderStudent(root: HTMLElement): Promise<void> {
           Score: ${score.pointsEarned}/${score.maxPoints}.
           ${score.isPassed === true ? 'Passed.' : score.isPassed === false ? 'Failed.' : ''}
         `;
-        submitBtn.disabled = !score.isComplete;
+        submitBtn.disabled = submitting || !score.isComplete;
       },
     });
 
@@ -103,39 +104,56 @@ export async function renderStudent(root: HTMLElement): Promise<void> {
     });
     status.set('Activity ready. Your progress is saved automatically.', 'info');
 
-    const flush = async () => {
-      if (!dirty) return;
-      dirty = false;
-      try {
-        const saved = await postAttempt(
-          {
-            attemptId: attempt.attemptId,
-            attachmentId: attempt.attachmentId,
-            submissionId: attempt.submissionId,
-            scormVersion: attempt.scormVersion ?? 'unknown',
-            scormData: attempt.scormData,
-            clientNormalizedScore: attempt.normalizedScore && {
-              pointsEarned: attempt.normalizedScore.pointsEarned,
-              maxPoints: attempt.normalizedScore.maxPoints,
-            },
+    // Both autosave and Submit must wait for the same write. Never acknowledge
+    // a newer snapshot that arrived while an earlier one was in flight.
+    let writing: Promise<void> | undefined;
+    async function saveSnapshot() {
+      const snapshot = attempt;
+      const saved = await postAttempt(
+        {
+          attemptId: snapshot.attemptId,
+          attachmentId: snapshot.attachmentId,
+          submissionId: snapshot.submissionId,
+          scormVersion: snapshot.scormVersion ?? 'unknown',
+          scormData: snapshot.scormData,
+          clientNormalizedScore: snapshot.normalizedScore && {
+            pointsEarned: snapshot.normalizedScore.pointsEarned,
+            maxPoints: snapshot.normalizedScore.maxPoints,
           },
-          accessToken,
-        );
-        attempt = { ...attempt, attemptId: saved.attemptId };
-      } catch (error) {
-        status.set(`Autosave failed: ${formatError(error)}`, 'warn');
+        },
+        accessToken,
+      );
+      dirty = attempt !== snapshot;
+      attempt = { ...attempt, attemptId: saved.attemptId };
+    }
+
+    async function flush() {
+      while (dirty) {
+        writing ??= saveSnapshot().finally(() => { writing = undefined; });
+        await writing;
       }
+    }
+
+    const autosave = () => {
+      void flush().catch(error => {
+        if (!submitting) status.set(`Autosave failed: ${formatError(error)}`, 'warn');
+      });
     };
 
-    const autosave = window.setInterval(flush, AUTOSAVE_INTERVAL_MS);
-    window.addEventListener('beforeunload', () => { clearInterval(autosave); void flush(); });
+    const timer = window.setInterval(autosave, AUTOSAVE_INTERVAL_MS);
+    window.addEventListener('beforeunload', () => { clearInterval(timer); autosave(); });
 
     submitBtn.addEventListener('click', async () => {
+      if (submitting) return;
+      submitting = true;
       submitBtn.disabled = true;
       try {
         await flush();
-        attempt = markSubmitted(attempt);
+        if (!attempt.normalizedScore?.isComplete) {
+          return;
+        }
         const result = await submitAttempt(attempt.attemptId, accessToken);
+        attempt = markSubmitted(attempt);
         const stateText = result.gradeSyncState === 'synced'
           ? 'Grade synced to Classroom.'
           : result.gradeSyncState === 'manual_required'
@@ -143,8 +161,10 @@ export async function renderStudent(root: HTMLElement): Promise<void> {
             : 'Submitted, but grade sync did not complete; teacher review required.';
         status.set(stateText, result.gradeSyncState === 'synced' ? 'success' : 'info');
       } catch (error) {
-        submitBtn.disabled = false;
+        submitBtn.disabled = !attempt.normalizedScore?.isComplete;
         status.set(formatError(error), 'error');
+      } finally {
+        submitting = false;
       }
     });
   } catch (error) {
