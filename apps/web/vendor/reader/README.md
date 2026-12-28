@@ -1,2 +1,2 @@
-The three minified files come from [eXeLearning #55 at 675d88ee6](https://github.com/ateeducacion/exelearning/tree/675d88ee60fd9df162c4269ff656a911ff7e5b88/public/app) (AGPL-3.0).
+The three minified files come from [eXeLearning #55 at 8f2ca8c46](https://github.com/ateeducacion/exelearning/tree/8f2ca8c46712e82287ba9ded59c2dda1d380804c/public/app) (AGPL-3.0).
 Copy `embedding/package-reader.min.js` and both scripts in `common/exe_external_media/dist/` together. Regenerate `SHA256SUMS` from that eXeLearning revision. CI checks all three files with `sha256sum --check SHA256SUMS`.
