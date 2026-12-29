@@ -49,3 +49,10 @@ describe('package files the page policy admits inside the course', () => {
     expect(sources('font-src')).toEqual(["'self'", 'blob:', 'data:']);
   });
 });
+
+// The publish page lists the classes and creates the assignment from the browser.
+describe('APIs the page policy lets the app call', () => {
+  it('lets the publish page reach the Classroom API', () => {
+    expect(sources('connect-src')).toContain('https://classroom.googleapis.com');
+  });
+});
