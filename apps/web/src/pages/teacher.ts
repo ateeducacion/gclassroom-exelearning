@@ -69,8 +69,7 @@ export async function renderTeacher(root: HTMLElement): Promise<void> {
       accessToken,
       resourceKey: attachment.driveResourceKey,
     });
-    const bytes = await blob.arrayBuffer();
-    const loaded = loadElpx(bytes);
+    const loaded = await loadElpx(blob);
     await renderElpx({ container: previewHost, loaded, scorm12: null, scorm2004: null });
     status.set('Preview ready.', 'success');
   } catch (error) {

@@ -1,3 +1,4 @@
+import { downloadPackage } from '../viewer/elpx-loader';
 import type { DriveFileMetadata } from './metadata';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
@@ -45,7 +46,7 @@ export async function downloadFile(fileId: string, auth: DriveAuth): Promise<Blo
     signal: auth.signal,
   });
   await assertOk(res);
-  return res.blob();
+  return downloadPackage(res);
 }
 
 export interface CreateFileOptions extends DriveAuth {

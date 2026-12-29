@@ -50,14 +50,10 @@ gclassroom-exelearning/
 ## How `.elpx` rendering works
 
 `.elpx` is a ZIP archive that contains an `index.html` plus `html/`, `theme/`,
-`idevices/`, etc. To render it inside the Classroom iframe with relative URLs
-intact, we register a Service Worker scoped to `<base>/elpx-runtime/`. Each
-opened activity gets a `sessionId` namespace and is served at
-`/elpx-runtime/{sessionId}/<asset>`. The iframe is sandboxed
-(`allow-scripts allow-same-origin allow-popups`), and a small SCORM bridge
-script is injected into `index.html` so eXeLearning content sees the
-adapters as `window.API` (SCORM 1.2) and `window.API_1484_11` (SCORM 2004)
-synchronously on first paint. See [`docs/scorm-runtime.md`](docs/scorm-runtime.md).
+`idevices/`, etc. The shared package reader resolves local resources in an opaque iframe.
+The Vite build embeds the standalone SCORM adapters inside that frame.
+Synchronous calls stay local and successful mutations are relayed to the
+host adapter for the active attempt. Teacher previews have no grade bridge.
 
 ## How SCORM capture works
 

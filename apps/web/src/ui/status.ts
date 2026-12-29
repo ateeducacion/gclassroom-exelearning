@@ -14,6 +14,23 @@ export class StatusView {
   }
 }
 
+// A file selection and the requests that publish it share a single form.
+export function formActions(status: StatusView, setBusy: (busy: boolean) => void) {
+  return (control: HTMLButtonElement | HTMLInputElement, run: () => Promise<void>) => {
+    control.addEventListener(control.type === 'file' ? 'change' : 'click', async () => {
+      if (control.disabled) return;
+      setBusy(true);
+      try {
+        await run();
+      } catch (error) {
+        status.set(formatError(error), 'error');
+      } finally {
+        setBusy(false);
+      }
+    });
+  };
+}
+
 export function formatError(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === 'string') return error;
