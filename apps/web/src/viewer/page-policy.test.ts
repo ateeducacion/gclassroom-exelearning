@@ -48,6 +48,19 @@ describe('package files the page policy admits inside the course', () => {
   it('lets the course use its own fonts, and none from another site', () => {
     expect(sources('font-src')).toEqual(["'self'", 'blob:', 'data:']);
   });
+
+  // The reader inlines most scripts. The formula library and module imports stay separate files,
+  // and the export scripts evaluate a callback after loading one.
+  it('lets the course run its own scripts, and none from another site', () => {
+    expect(sources('script-src')).toEqual([
+      "'self'", "'unsafe-inline'", "'unsafe-eval'", 'blob:',
+      'https://accounts.google.com', 'https://apis.google.com',
+    ]);
+  });
+
+  it('lets the course read its own files', () => {
+    expect(sources('connect-src')).toContain('blob:');
+  });
 });
 
 // The publish page lists the classes and creates the assignment from the browser.

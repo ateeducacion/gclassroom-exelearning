@@ -60,14 +60,19 @@ Add custom domains as needed; never use `*` for CORS in production.
   and Mediateca);
 - `media-src` to `self` + `blob:`, and `font-src` to `self`, `blob:` and
   `data:` (for the audio, video and fonts a course package carries);
-- `script-src` to `self` plus GIS + the Picker;
+- `script-src` to `self` plus GIS + the Picker, and to `blob:` and
+  `'unsafe-eval'` for the course (see below);
+- `connect-src` to `self`, the Google and Worker APIs, and `blob:` for the
+  files a course reads from its own package;
 - `worker-src` to `self` + `blob:` (for the elpx-runtime SW + content blobs).
 
 Inline `<script>` tags inside the .elpx are isolated by the iframe sandbox.
 The reader loads the course from a `data:` address, so the browser applies
-this same policy inside the course frame. The package's own audio, video and
-fonts reach the course as `blob:` addresses and load; audio, video and fonts
-from another site are refused.
+this same policy inside the course frame. The package's own scripts, audio,
+video and fonts reach the course as `blob:` addresses and load, and its export
+scripts may evaluate code (a callback after loading a library, a formula in
+an activity). Nothing else is opened to the course: a script, image, audio,
+video or font from a site this policy does not name is refused.
 
 ## Data retention
 
